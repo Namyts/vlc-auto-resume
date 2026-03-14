@@ -1,109 +1,128 @@
---SETUP-----------------------------------------------------
-local PLUGIN_NAME     = 'Namyts\'s Automatic Bookmark'
-
--- Reload extension using Tools -> Plugins and Extensions -> Active Extensions -> Reload -> Toggle on again in View menu
-
-local options = {
-  	playlist_path   = '', -- use \\ instead of \
-  	bookmark_filename = 'bookmark'
-}
+-- SETUP
+local PLUGIN_NAME = "Namyts's Automatic Bookmark"
+local bookmark = "bookmark.m3u8"
 
 function descriptor()
-  	return {
-		title = PLUGIN_NAME,
-		version = '1.0',
-		author = 'Namyts',
-		description = [[
-			When a video is paused, save an M3U playlist with all future episodes in the folder, and the timestamp of the current episode.
-		]],
-		capabilities = {'playing-listener', 'input-listener'},
-	}
+    return {
+        title = PLUGIN_NAME,
+        version = "2.0",
+        author = "Namyts",
+		url = "https://github.com/Namyts/vlc-auto-resume",
+        description = [[
+            When a video is paused, save an M3U8 playlist with all future episodes in the folder, and the timestamp of the current episode.
+        ]],
+        capabilities = {"playing-listener", "input-listener"}
+    }
 end
 
---CODE-----------------------------------------------------
-
+-- HELPERS
 local function log(text)
-	if(text~=nil) then
-		vlc.msg.info(('[%s]: %s'):format(PLUGIN_NAME, text))
-	end
+    if text ~= nil then
+        vlc.msg.info(("[%s]: %s"):format(PLUGIN_NAME, text))
+    end
 end
 
--- required...
-function activate()
-end
-function deactivate()
-end
-
-local function splitByRegex(text,regex)
-	return text:gsub(regex, ''), text:match(regex)
+local function splitByRegex(text, regex)
+    return text:gsub(regex, ""), text:match(regex)
 end
 
 local function splitPathAndFile(path)
-	return splitByRegex(path,'[^\\/]+$')
+    return splitByRegex(path, "[^/]+$")
 end
 
 local function splitFileAndExtension(file)
-	return splitByRegex(file,'%.[^.]+$')
+    return splitByRegex(file, "%.[^.]+$")
 end
 
-local function onPause()
-	log('\n')
-  	log('detected a pause')
+local function convertFromVlcFormat(uri) -- VLC inputs uri with a file prefix
+    local path = vlc.strings.decode_uri(uri)
+    path = path:gsub("^file:///", "")
+    return path
+end
 
-	local fullVideoPathURI = vlc.input.item():uri()
-	local fullVideoPath = vlc.strings.decode_uri(fullVideoPathURI)
-		:gsub('^[^/]*/*', '')
-		:gsub('/', '\\')
-	local videoDirectory, videoPath = splitPathAndFile(fullVideoPath)
-	local videoBase, videoExtension = splitFileAndExtension(videoPath)
+-- CORE LOGIC
+local function writeBookmark()
+    log("Triggered bookmark write")
 
-	local files = vlc.io.readdir(videoDirectory)
-	table.sort(files)
+	-- Get current file info
+    local item = vlc.input.item()
+    if not item then
+        log("No input item found")
+        return
+    end
 
-	local block = {} -- Table of text that will be written to a file line by line
+    local fullPath = convertFromVlcFormat(item:uri())
+    local videoDirectory, videoFile = splitPathAndFile(fullPath)
+    local videoBase, videoExt = splitFileAndExtension(videoFile)
+	log("Directory: " .. videoDirectory)
+    log("File: " .. videoFile)
 
-	local play_time = vlc.var.get(vlc.object.input(), 'time') / 1000000
-	table.insert(block,'#EXTVLCOPT:start-time='..play_time)
-	
-	local activated = false
-	for i, f in ipairs(files) do
-		local playlistVid, playlistExt = splitFileAndExtension(f)
-		if(videoPath==f) then
+	-- Get current timestamp
+	local play_time = vlc.var.get(vlc.object.input(), "time") / 1000000
+
+	-- Get other files in this directory
+    local files = vlc.io.readdir(videoDirectory)
+    if not files then
+        log("Could not read directory")
+        return
+    end
+    table.sort(files) -- sort all files alphabetically
+
+    -- Build playlist
+    local lines = {}
+    table.insert(lines, "#EXTVLCOPT:start-time=" .. play_time)
+   
+    local activated = false
+    for _, f in ipairs(files) do
+        local _, ext = splitFileAndExtension(f)
+
+		if(videoFile == f) then -- start with the current file
 			activated = true
 		end
-		if(videoExtension==playlistExt and activated) then -- append the rest of the season to the playlist. inlcuding the episode youre on, so that the start-time works.
-			table.insert(block,f)
-		end
-	end
 
-	local fileString = table.concat(block,'\n')
+        if ext == videoExt and activated then
+			log("Adding: " .. f)
+            table.insert(lines, f)
+        end
+    end
 
-	log(fileString)
+    local fileString = table.concat(lines, "\n")
+    log("Playlist:\n" .. fileString)
 
-	local bookmark = ('%s.m3u'):format(options.bookmark_filename)
-	os.remove(bookmark)
-	local f = io.open(bookmark, 'w')
-	f:write(fileString)
-	f:close()
+    -- Write to file
+    os.remove(bookmark) 
+    local f = io.open(bookmark, "w")
+    if not f then
+        log("Failed to open bookmark file for writing")
+        return
+    end
+
+    f:write(fileString)
+    f:close()
+
+    log("Bookmark written successfully")
+end
+
+-- HANDLERS
+function activate()
+end
+
+function deactivate()
+    local ok, msg = pcall(writeBookmark)
+    if not ok then
+        log("[ERROR in deactivate]: " .. msg)
+    end
 end
 
 function playing_changed()
-  	if vlc.playlist.status() == 'paused' then
-    	local ok, msg = pcall(onPause)
-		if not ok then
-			log(('[ERROR!]: %s'):format(msg))
-		end
-  	end
+    if vlc.playlist.status() == "paused" then
+        local ok, msg = pcall(writeBookmark)
+        if not ok then
+            log("[ERROR in pause]: " .. msg)
+        end
+    end
 end
 
 function open()
-	vlc.activate()
-end
-
-function close()
-	local ok, msg = pcall(onPause)
-	if not ok then
-		log(('[ERROR!]: %s'):format(msg))
-	end
-    vlc.deactivate()
+    vlc.activate()
 end
