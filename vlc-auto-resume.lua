@@ -1,6 +1,6 @@
 -- SETUP
 local PLUGIN_NAME = "Namyts's Automatic Bookmark"
-local bookmark = "bookmark.m3u8"
+local bookmarkFilename = "bookmark.m3u8"
 
 function descriptor()
     return {
@@ -90,6 +90,7 @@ local function writeBookmark()
     log("Playlist:\n" .. fileString)
 
     -- Write to file
+    local bookmark = videoDirectory .. "/" .. bookmarkFilename
     os.remove(bookmark) 
     local f = io.open(bookmark, "w")
     if not f then
